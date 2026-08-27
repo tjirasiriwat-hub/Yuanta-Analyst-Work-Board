@@ -17,7 +17,23 @@ for (const file of [".env.local", ".env"]) {
 export function connectionString() {
   const url = process.env.DATABASE_URL;
   if (!url) {
-    console.error("DATABASE_URL is not set. Copy .env.example to .env.local first.");
+    // This is the first thing that fails on a fresh deploy, so spell out the
+    // fix rather than leaving a bare stack trace in the host's build log.
+    console.error(
+      [
+        "",
+        "DATABASE_URL is not set, so there is no database to migrate.",
+        "",
+        "  Local development : copy .env.example to .env.local and fill in DATABASE_URL",
+        "  Render            : Dashboard -> your service -> Environment -> add DATABASE_URL",
+        "  Other hosts       : set DATABASE_URL in the environment before running this",
+        "",
+        "Create the database first (Neon, Render Postgres, or your own server), then",
+        "paste its connection string. On Neon use the DIRECT connection string - a host",
+        "containing '-pooler' breaks real-time updates.",
+        "",
+      ].join("\n"),
+    );
     process.exit(1);
   }
   return url;
