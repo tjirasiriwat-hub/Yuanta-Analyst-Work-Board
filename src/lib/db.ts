@@ -1,5 +1,6 @@
 import "server-only";
 import { Pool, type PoolClient } from "pg";
+import { connectionConfig } from "./dbconfig";
 
 // A single pool is shared across route handlers. In development Next.js reloads
 // modules on every change, so the pool is cached on globalThis to avoid leaking
@@ -7,16 +8,8 @@ import { Pool, type PoolClient } from "pg";
 const globalForDb = globalThis as unknown as { __yuantaPool?: Pool };
 
 function createPool(): Pool {
-  const connectionString = process.env.DATABASE_URL;
-  if (!connectionString) {
-    throw new Error(
-      "DATABASE_URL is not set. Copy .env.example to .env.local and point it at your PostgreSQL database.",
-    );
-  }
-  const sslMode = (process.env.DATABASE_SSL ?? "").toLowerCase();
   return new Pool({
-    connectionString,
-    ssl: ["require", "true", "1"].includes(sslMode) ? { rejectUnauthorized: false } : undefined,
+    ...connectionConfig(),
     max: 10,
     idleTimeoutMillis: 30_000,
   });

@@ -1,0 +1,30 @@
+# Render Blueprint - https://render.com/docs/blueprint-spec
+#
+# Deploy with: Render Dashboard -> New -> Blueprint -> pick this repository.
+# DATABASE_URL is intentionally not stored here: set it in the Render dashboard
+# so the credential never lives in the repository.
+services:
+  - type: web
+    name: yuanta-analyst-work-board
+    runtime: node
+    region: singapore
+    plan: starter
+    branch: main
+    buildCommand: npm ci && npm run build
+    startCommand: npm run start
+    # Runs on every deploy, before the new version takes traffic. Applying only
+    # migrations that have not run yet makes this safe to repeat.
+    preDeployCommand: npm run db:migrate
+    healthCheckPath: /
+    envVars:
+      # Paste the DIRECT (non-pooled) Neon connection string here in the
+      # dashboard. A pooled endpoint breaks LISTEN/NOTIFY, so live updates
+      # would silently stop working.
+      - key: DATABASE_URL
+        sync: false
+      - key: DATABASE_SSL
+        value: require
+      - key: NODE_VERSION
+        value: "22"
+      - key: NODE_ENV
+        value: production

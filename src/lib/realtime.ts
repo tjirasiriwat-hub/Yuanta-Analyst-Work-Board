@@ -1,5 +1,6 @@
 import "server-only";
 import pg from "pg";
+import { connectionConfig, isPooledConnection } from "./dbconfig";
 import type { ChangeEntity } from "./types";
 
 /**
@@ -25,6 +26,9 @@ type Hub = {
 
 const globalForRealtime = globalThis as unknown as { __yuantaHub?: Hub };
 
+// Logged at most once per process, not once per connection attempt.
+let warnedAboutPooler = false;
+
 function hub(): Hub {
   if (!globalForRealtime.__yuantaHub) {
     globalForRealtime.__yuantaHub = { subscribers: new Set(), client: null, connecting: null };
@@ -48,11 +52,17 @@ async function ensureListener(): Promise<void> {
   if (h.connecting) return h.connecting;
 
   h.connecting = (async () => {
-    const sslMode = (process.env.DATABASE_SSL ?? "").toLowerCase();
-    const client = new pg.Client({
-      connectionString: process.env.DATABASE_URL,
-      ssl: ["require", "true", "1"].includes(sslMode) ? { rejectUnauthorized: false } : undefined,
-    });
+    if (isPooledConnection() && !warnedAboutPooler) {
+      warnedAboutPooler = true;
+      console.warn(
+        "[realtime] DATABASE_URL looks like a connection pooler. Transaction-mode " +
+          "poolers never deliver LISTEN/NOTIFY, so live updates will not arrive and " +
+          "browsers will fall back to polling. Point DATABASE_URL at the direct " +
+          "(non-pooled) endpoint instead.",
+      );
+    }
+
+    const client = new pg.Client(connectionConfig());
 
     const reset = () => {
       if (hub().client === client) hub().client = null;
@@ -90,7 +100,16 @@ export async function subscribe(subscriber: Subscriber): Promise<() => void> {
     // driven by the heartbeat on the SSE route.
   }
   return () => {
-    hub().subscribers.delete(subscriber);
+    const h = hub();
+    h.subscribers.delete(subscriber);
+    // Nobody is watching any more, so let the database connection go. A
+    // serverless Postgres such as Neon can only auto-suspend once nothing holds
+    // a connection open, and an idle LISTEN would keep it billing all night.
+    if (h.subscribers.size === 0 && h.client) {
+      const client = h.client;
+      h.client = null;
+      void client.end().catch(() => {});
+    }
   };
 }
 

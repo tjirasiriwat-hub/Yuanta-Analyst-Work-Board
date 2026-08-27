@@ -161,7 +161,61 @@ npm run build
 npm start            # ใช้ PORT จาก environment
 ```
 
-### Deploy บน VM / Docker ของบริษัท
+### 6.1 Deploy บน Render + Neon (แนะนำ)
+
+Render รัน Node เป็น process ที่อยู่ตลอด ทำให้ Real-time (LISTEN/NOTIFY + SSE)
+ทำงานได้เต็มที่ตามที่ออกแบบไว้ ต่างจาก Serverless ที่ตัดการเชื่อมต่อเป็นระยะ
+
+**ขั้นที่ 1 — สร้างฐานข้อมูลบน Neon**
+
+1. สมัคร/เข้า https://console.neon.tech
+2. **Create project** ตั้งชื่อเช่น `yuanta-board` เลือก Region ใกล้ผู้ใช้ที่สุด
+   (`Asia Pacific (Singapore)` เหมาะกับทีมในไทย)
+3. หลังสร้างเสร็จ Neon จะแสดง Connection string ให้ **เลือกแบบ Direct connection**
+   (ปิดสวิตช์ *Connection pooling*) — สังเกตว่า host **ต้องไม่มีคำว่า `-pooler`**
+
+   ```
+   ✅ ถูก   postgresql://user:pass@ep-xxx.ap-southeast-1.aws.neon.tech/neondb?sslmode=require
+   ❌ ผิด   postgresql://user:pass@ep-xxx-pooler.ap-southeast-1.aws.neon.tech/neondb?sslmode=require
+   ```
+
+   > **สำคัญ** — Connection pooler ของ Neon ทำงานแบบ transaction mode ซึ่ง
+   > **ไม่ส่ง `LISTEN/NOTIFY`** ถ้าใช้ตัว pooled ระบบจะยังใช้งานได้ปกติทุกอย่าง
+   > แต่ Real-time จะเงียบไปโดยไม่มี Error ให้เห็น (แอปจะเตือนใน Log ให้
+   > และถอยไปใช้ Polling ทุก 20 วินาทีแทน)
+
+4. เก็บ Connection string ไว้ใช้ขั้นถัดไป
+
+**ขั้นที่ 2 — Deploy บน Render**
+
+1. เข้า https://dashboard.render.com → **New** → **Blueprint**
+2. เลือก Repository นี้ Render จะอ่าน `render.yaml` และตั้งค่าให้อัตโนมัติ
+3. ที่ช่อง Environment Variable `DATABASE_URL` ให้วาง Connection string จาก Neon
+   (ตัว Direct) — ค่านี้ไม่ได้เก็บไว้ในโค้ด จึงต้องกรอกตอน Deploy
+4. กด **Apply** แล้วรอ Build
+
+`render.yaml` ตั้ง `preDeployCommand: npm run db:migrate` ไว้แล้ว ทุกครั้งที่ Deploy
+ระบบจะสร้าง/อัปเดตตารางให้เอง (migration ที่รันไปแล้วจะถูกข้าม จึงรันซ้ำได้ปลอดภัย)
+
+**ขั้นที่ 3 — ใส่ข้อมูลตัวอย่าง (ถ้าต้องการ)**
+
+เปิด **Shell** ของ Service บน Render แล้วรัน
+
+```bash
+npm run db:seed
+```
+
+**ข้อควรทราบเรื่องแพ็กเกจ**
+
+- `render.yaml` ตั้งไว้ที่ plan `starter` (มีค่าใช้จ่าย) เพราะ plan `free` ของ Render
+  จะ **หยุด Service เมื่อไม่มีคนใช้ 15 นาที** ทำให้เปิดครั้งถัดไปช้าและ Real-time หลุด
+  ถ้าจะลองก่อนให้เปลี่ยนเป็น `plan: free` ได้ แต่ `preDeployCommand` ใช้ไม่ได้บน free
+  ต้องรัน `npm run db:migrate` เองผ่าน Shell
+- แอปจะเปิด Connection ค้างไว้กับฐานข้อมูล **เฉพาะตอนมีคนเปิดหน้าเว็บอยู่** เมื่อไม่มี
+  ใครใช้ระบบจะปิด Connection ให้ Neon เข้าสู่โหมด Auto-suspend ได้ ไม่กิน Compute ฟรี
+  โดยเปล่าประโยชน์
+
+### 6.2 Deploy บน VM / Docker ของบริษัท
 
 ```bash
 npm ci
@@ -182,11 +236,12 @@ location /api/stream {
 }
 ```
 
-### Deploy บน Vercel
+### 6.3 หมายเหตุเรื่อง Serverless (Vercel / Lambda)
 
-ตั้ง Environment Variables `DATABASE_URL` และ `DATABASE_SSL=require` ใน Project settings แล้ว Deploy ตามปกติ รัน `npm run db:migrate` จากเครื่องที่เข้าถึงฐานข้อมูลได้หนึ่งครั้งก่อนใช้งาน
-
----
+ระบบนี้ใช้ Server-Sent Events ที่ต้องเปิดค้างไว้ ซึ่งขัดกับ Serverless function
+ที่มี `maxDuration` จำกัดเสมอ ถ้าจำเป็นต้องขึ้น Serverless จริง ๆ ควรเปลี่ยน
+`src/lib/useRealtime.ts` ไปใช้ Polling แทน SSE และใช้ Connection pooler สำหรับ
+Query ปกติ มิฉะนั้นจะเปลือง Function hours และ Database connection โดยไม่จำเป็น
 
 ## 7. Backup / Restore
 
